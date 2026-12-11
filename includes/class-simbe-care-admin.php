@@ -153,10 +153,13 @@ class Simbe_Care_Admin {
 		$old      = Simbe_Care::get_settings();
 		$input    = is_array( $input ) ? $input : array();
 
+		$ttl      = isset( $input['wporg_ttl_hours'] ) ? (int) $input['wporg_ttl_hours'] : 0;
+		$schedule = isset( $input['schedule'] ) ? $input['schedule'] : '';
+
 		$output = array(
 			'abandoned_days'  => isset( $input['abandoned_days'] ) ? max( 90, min( 3650, absint( $input['abandoned_days'] ) ) ) : $defaults['abandoned_days'],
-			'wporg_ttl_hours' => in_array( (int) $input['wporg_ttl_hours'], array( 1, 6, 12, 24, 48 ), true ) ? (int) $input['wporg_ttl_hours'] : $defaults['wporg_ttl_hours'],
-			'schedule'        => in_array( $input['schedule'], array( 'daily', 'weekly' ), true ) ? $input['schedule'] : $defaults['schedule'],
+			'wporg_ttl_hours' => in_array( $ttl, array( 1, 6, 12, 24, 48 ), true ) ? $ttl : $defaults['wporg_ttl_hours'],
+			'schedule'        => in_array( $schedule, array( 'daily', 'weekly' ), true ) ? $schedule : $defaults['schedule'],
 			'notify_email'    => self::sanitize_email_list( isset( $input['notify_email'] ) ? $input['notify_email'] : '' ),
 			'last_scan'       => isset( $old['last_scan'] ) ? (int) $old['last_scan'] : 0,
 		);
@@ -233,7 +236,7 @@ class Simbe_Care_Admin {
 	 */
 	public static function field_notify_email() {
 		$settings = Simbe_Care::get_settings();
-		echo '<input type="email" name="' . esc_attr( Simbe_Care::SETTINGS_KEY ) . '[notify_email]" value="' . esc_attr( $settings['notify_email'] ) . '" class="regular-text" />';
+		echo '<input type="email" multiple name="' . esc_attr( Simbe_Care::SETTINGS_KEY ) . '[notify_email]" value="' . esc_attr( $settings['notify_email'] ) . '" class="regular-text" />';
 		echo '<p class="description">' . esc_html__( 'Leave empty to disable. Separate multiple addresses with a comma. A digest is sent after a scan when new critical plugin or theme issues are found.', 'simbe-ai-website-care' ) . '</p>';
 	}
 
@@ -283,6 +286,10 @@ class Simbe_Care_Admin {
 	 * @param int $last_scan Unix timestamp of last scan.
 	 */
 	private static function render_header( $last_scan ) {
+		$settings    = Simbe_Care::get_settings();
+		$stale_after = ( 'daily' === $settings['schedule'] ) ? 3 * DAY_IN_SECONDS : 14 * DAY_IN_SECONDS;
+		$stale       = $last_scan && ( time() - $last_scan ) > $stale_after;
+
 		echo '<div class="simbe-care-header">';
 		echo '<div class="simbe-care-title">';
 		echo '<span class="dashicons dashicons-heart simbe-care-logo" aria-hidden="true"></span>';
@@ -302,6 +309,14 @@ class Simbe_Care_Admin {
 		echo '<button type="button" class="button button-primary simbe-care-rescan" data-action="rescan">' . esc_html__( 'Scan now', 'simbe-ai-website-care' ) . '</button>';
 		echo '</div>';
 		echo '</div>';
+
+		if ( $stale ) {
+			echo '<div class="simbe-care-note simbe-care-note-warn">' . sprintf(
+				/* translators: %s: human-readable time difference, e.g. "3 days". */
+				esc_html__( 'The last scan was %s ago. Scheduled scans may not be running — check WP-Cron or run a scan now.', 'simbe-ai-website-care' ),
+				esc_html( human_time_diff( $last_scan ) )
+			) . '</div>';
+		}
 	}
 
 	/**
@@ -438,6 +453,7 @@ class Simbe_Care_Admin {
 		foreach ( $entries as $key => $item ) {
 			$has_details = ! empty( $item['messages'] );
 			$row_classes = 'simbe-care-row is-' . esc_attr( $item['risk'] );
+			$details_id  = 'simbe-care-details-' . sanitize_html_class( md5( $key ) );
 
 			echo '<tr class="' . esc_attr( $row_classes ) . '">';
 
@@ -468,14 +484,14 @@ class Simbe_Care_Admin {
 				echo '<span class="simbe-care-chip is-ok">' . esc_html__( 'No issues found', 'simbe-ai-website-care' ) . '</span>';
 			}
 			if ( $has_details ) {
-				echo '<button type="button" class="button-link simbe-care-details-toggle" aria-expanded="false">' . esc_html__( 'Details', 'simbe-ai-website-care' ) . '</button>';
+				echo '<button type="button" class="button-link simbe-care-details-toggle" aria-expanded="false" aria-controls="' . esc_attr( $details_id ) . '">' . esc_html__( 'Details', 'simbe-ai-website-care' ) . '</button>';
 			}
 			echo '</td>';
 
 			echo '</tr>';
 
 			if ( $has_details ) {
-				echo '<tr class="simbe-care-details-row"><td colspan="4"><div class="simbe-care-details">';
+				echo '<tr class="simbe-care-details-row" id="' . esc_attr( $details_id ) . '"><td colspan="4"><div class="simbe-care-details">';
 				echo '<ul>';
 				foreach ( $item['messages'] as $message ) {
 					echo '<li>' . esc_html( $message ) . '</li>';
@@ -647,6 +663,9 @@ class Simbe_Care_Admin {
 		}
 		if ( ! empty( $flags['not_found'] ) ) {
 			$chips[] = '<span class="simbe-care-chip is-warning">' . esc_html__( 'Not in directory', 'simbe-ai-website-care' ) . '</span>';
+		}
+		if ( ! empty( $flags['child_theme'] ) ) {
+			$chips[] = '<span class="simbe-care-chip is-inactive">' . esc_html__( 'Child theme', 'simbe-ai-website-care' ) . '</span>';
 		}
 		if ( ! empty( $flags['update_available'] ) ) {
 			$chips[] = '<span class="simbe-care-chip is-warning">' . sprintf(

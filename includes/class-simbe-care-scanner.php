@@ -100,9 +100,23 @@ class Simbe_Care_Scanner {
 			'themes'        => $theme_results,
 		);
 
-		set_transient( self::RESULTS_TRANSIENT, $data, $settings['wporg_ttl_hours'] * HOUR_IN_SECONDS );
+		set_transient( self::RESULTS_TRANSIENT, $data, self::results_ttl() );
 
 		return $data;
+	}
+
+	/**
+	 * How long scan results are kept before the dashboard runs a new inline scan.
+	 *
+	 * Results outlive several scheduled scans on purpose: a dashboard view
+	 * should show the last report (with its timestamp and staleness warning)
+	 * instead of blocking on one HTTP request per plugin. Freshness is handled
+	 * by the scheduled scan and the "Scan now" button.
+	 *
+	 * @return int Lifetime in seconds.
+	 */
+	private static function results_ttl() {
+		return 30 * DAY_IN_SECONDS;
 	}
 
 	/**
@@ -289,6 +303,7 @@ class Simbe_Care_Scanner {
 		$abandon_days = absint( $settings['abandoned_days'] );
 		$name         = method_exists( $theme, 'get' ) ? $theme->get( 'Name' ) : '';
 		$version      = method_exists( $theme, 'get' ) ? $theme->get( 'Version' ) : '';
+		$is_child     = method_exists( $theme, 'parent' ) && (bool) $theme->parent();
 
 		// Update available?
 		if ( $update && isset( $update->new_version ) ) {
@@ -383,9 +398,14 @@ class Simbe_Care_Scanner {
 			$risk            = self::raise_risk( $risk, 'critical' );
 			$messages[]      = $wporg['message'];
 		} elseif ( 'notfound' === $status ) {
-			$flags['not_found'] = true;
-			$risk               = self::raise_risk( $risk, 'warning' );
-			$messages[]         = $wporg['message'];
+			if ( $is_child ) {
+				$flags['child_theme'] = true;
+				$messages[]           = __( 'This is a child theme, so it does not need a WordPress.org directory entry. Its parent theme is checked separately.', 'simbe-ai-website-care' );
+			} else {
+				$flags['not_found'] = true;
+				$risk               = self::raise_risk( $risk, 'warning' );
+				$messages[]         = $wporg['message'];
+			}
 		} else {
 			$flags['lookup_error'] = true;
 			$messages[]            = __( 'Could not reach WordPress.org to check this theme. It will be re-checked on the next scan.', 'simbe-ai-website-care' );

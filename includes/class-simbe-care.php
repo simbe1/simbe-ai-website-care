@@ -79,6 +79,7 @@ final class Simbe_Care {
 			'wporg_ttl_hours' => 12,
 			'schedule'       => 'weekly',
 			'notify_email'   => '',
+			'last_scan'      => 0,
 		);
 	}
 

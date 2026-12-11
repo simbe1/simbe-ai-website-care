@@ -92,9 +92,8 @@ class Simbe_Care_Issues {
 	 * @return array
 	 */
 	private static function check_debug_log() {
-		$logging   = defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG && ( defined( 'WP_DEBUG' ) && WP_DEBUG );
-		$log_path  = WP_CONTENT_DIR . '/debug.log';
-		$has_log   = $logging && @is_file( $log_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$log_path = self::debug_log_path();
+		$has_log  = $log_path && @is_file( $log_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 
 		if ( ! $has_log ) {
 			return self::pass( 'debug_log', __( 'No debug.log file is being written.', 'simbe-ai-website-care' ) );
@@ -107,6 +106,26 @@ class Simbe_Care_Issues {
 			'description'    => __( 'The wp-content/debug.log file may contain errors and internal paths that should not be publicly accessible.', 'simbe-ai-website-care' ),
 			'recommendation' => __( 'Disable WP_DEBUG_LOG in production and remove the debug.log file.', 'simbe-ai-website-care' ),
 		);
+	}
+
+	/**
+	 * Returns the active debug log path, if debug logging is enabled.
+	 *
+	 * WordPress allows WP_DEBUG_LOG to be a custom file path, not just a
+	 * boolean, so the hardcoded wp-content/debug.log path is only a fallback.
+	 *
+	 * @return string|null
+	 */
+	private static function debug_log_path() {
+		if ( ! ( defined( 'WP_DEBUG' ) && WP_DEBUG ) || ! ( defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG ) ) {
+			return null;
+		}
+
+		if ( is_string( WP_DEBUG_LOG ) ) {
+			return WP_DEBUG_LOG;
+		}
+
+		return WP_CONTENT_DIR . '/debug.log';
 	}
 
 	/**
@@ -282,7 +301,7 @@ class Simbe_Care_Issues {
 	 * @return array
 	 */
 	private static function check_php_version() {
-		if ( version_compare( PHP_VERSION, '8.1', '>=' ) ) {
+		if ( version_compare( PHP_VERSION, '8.3', '>=' ) ) {
 			return self::pass(
 				'php_version',
 				sprintf(
@@ -303,7 +322,7 @@ class Simbe_Care_Issues {
 					__( 'This site runs PHP %s, which no longer receives security fixes.', 'simbe-ai-website-care' ),
 					PHP_VERSION
 				),
-				'recommendation' => __( 'Upgrade PHP to a supported version (8.1 or newer) as soon as possible.', 'simbe-ai-website-care' ),
+				'recommendation' => __( 'Upgrade PHP to a supported version (8.3 or newer) as soon as possible.', 'simbe-ai-website-care' ),
 			);
 		}
 
@@ -313,10 +332,10 @@ class Simbe_Care_Issues {
 			'title'          => __( 'PHP version is outdated', 'simbe-ai-website-care' ),
 			'description'    => sprintf(
 				/* translators: %s: PHP version. */
-				__( 'This site runs PHP %s, which is older than the recommended 8.1.', 'simbe-ai-website-care' ),
+				__( 'This site runs PHP %s, which is older than the recommended 8.3.', 'simbe-ai-website-care' ),
 				PHP_VERSION
 			),
-			'recommendation' => __( 'Ask your host to upgrade to PHP 8.1 or newer and test the site afterwards.', 'simbe-ai-website-care' ),
+			'recommendation' => __( 'Ask your host to upgrade to PHP 8.3 or newer and test the site afterwards.', 'simbe-ai-website-care' ),
 		);
 	}
 
@@ -330,12 +349,16 @@ class Simbe_Care_Issues {
 
 		$version = (string) $wpdb->db_version();
 		$mariadb = ( false !== stripos( $version, 'MariaDB' ) );
-		$number  = preg_replace( '/[^0-9.].*/', '', $version );
+
+		// Some MariaDB builds report a "5.5.5-" compatibility prefix; strip it
+		// before parsing so the real server version is compared.
+		$number = preg_replace( '/^5\.5\.5-/', '', $version );
+		$number = preg_replace( '/[^0-9.].*/', '', $number );
 
 		if ( $mariadb ) {
-			$minimum = '10.3';
+			$minimum = '10.11';
 		} else {
-			$minimum = '5.7';
+			$minimum = '8.0';
 		}
 
 		if ( ! $number || version_compare( $number, $minimum, '<' ) ) {
@@ -385,13 +408,13 @@ class Simbe_Care_Issues {
 	/**
 	 * wp-config.php should not be writable by the web server.
 	 *
+	 * WordPress allows wp-config.php one level above the install directory,
+	 * so both locations are checked.
+	 *
 	 * @return array
 	 */
 	private static function check_config_permissions() {
-		$config  = ABSPATH . 'wp-config.php';
-		$writable = wp_is_writable( $config );
-
-		if ( ! $writable ) {
+		if ( ! self::config_file_is_writable() ) {
 			return self::pass( 'config_permissions', __( 'wp-config.php is not writable.', 'simbe-ai-website-care' ) );
 		}
 
@@ -402,6 +425,37 @@ class Simbe_Care_Issues {
 			'description'    => __( 'The web server user can modify wp-config.php, which contains your database credentials and secret keys.', 'simbe-ai-website-care' ),
 			'recommendation' => __( 'Restrict permissions on wp-config.php (e.g. chmod 400 or 440) after making changes.', 'simbe-ai-website-care' ),
 		);
+	}
+
+	/**
+	 * Whether a wp-config.php file is writable by the web server.
+	 *
+	 * @return bool
+	 */
+	public static function config_file_is_writable() {
+		foreach ( self::config_file_paths() as $path ) {
+			if ( file_exists( $path ) && wp_is_writable( $path ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Possible wp-config.php locations.
+	 *
+	 * @return string[]
+	 */
+	private static function config_file_paths() {
+		$paths  = array( ABSPATH . 'wp-config.php' );
+		$parent = dirname( untrailingslashit( ABSPATH ) ) . '/wp-config.php';
+
+		if ( $parent !== $paths[0] ) {
+			$paths[] = $parent;
+		}
+
+		return $paths;
 	}
 
 	/**
@@ -597,9 +651,19 @@ class Simbe_Care_Issues {
 	private static function check_exposed_files() {
 		$found = array();
 
-		$log_path = WP_CONTENT_DIR . '/debug.log';
-		if ( @is_file( $log_path ) && is_readable( $log_path ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-			$found[] = 'wp-content/debug.log';
+		$log_paths = array( WP_CONTENT_DIR . '/debug.log' );
+		if ( defined( 'WP_DEBUG_LOG' ) && is_string( WP_DEBUG_LOG ) && WP_DEBUG_LOG ) {
+			$log_paths[] = WP_DEBUG_LOG;
+		}
+
+		foreach ( array_unique( $log_paths ) as $log_path ) {
+			if ( @is_file( $log_path ) && is_readable( $log_path ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				$found[] = self::display_path( $log_path );
+			}
+		}
+
+		if ( @is_file( ABSPATH . '.env' ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			$found[] = '.env';
 		}
 
 		$uploads = wp_upload_dir();
@@ -611,14 +675,19 @@ class Simbe_Care_Issues {
 		);
 
 		foreach ( $dirs as $dir ) {
-			foreach ( array( '*.sql', '*.sql.gz', '*.db' ) as $pattern ) {
-				foreach ( (array) glob( $dir . '/' . $pattern ) as $file ) {
-					$found[] = str_replace( ABSPATH, '', wp_normalize_path( $file ) );
+			foreach ( array( '*.sql', '*.sql.gz', '*.sql.zip', '*.db' ) as $pattern ) {
+				$matches = glob( $dir . '/' . $pattern );
+				if ( ! is_array( $matches ) ) {
+					continue;
+				}
+				foreach ( $matches as $file ) {
+					$found[] = self::display_path( $file );
 				}
 			}
 		}
 
-		foreach ( (array) glob( ABSPATH . 'wp-config.*' ) as $file ) {
+		$config_backups = glob( ABSPATH . 'wp-config.*' );
+		foreach ( is_array( $config_backups ) ? $config_backups : array() as $file ) {
 			$name = wp_basename( $file );
 			if ( in_array( $name, array( 'wp-config.php', 'wp-config-sample.php' ), true ) ) {
 				continue;
@@ -663,18 +732,22 @@ class Simbe_Care_Issues {
 		$cached = get_transient( $key );
 
 		if ( is_array( $cached ) ) {
-			return $cached;
+			return isset( $cached['__error'] ) ? null : $cached;
 		}
 
 		$response = wp_remote_head(
 			home_url( '/' ),
 			array(
-				'timeout'    => 10,
+				'timeout'     => 10,
 				'redirection' => 5,
 			)
 		);
 
 		if ( is_wp_error( $response ) ) {
+			// Cache the failure briefly so a blocked loopback request does not
+			// add a timeout to every dashboard view.
+			set_transient( $key, array( '__error' => 1 ), 15 * MINUTE_IN_SECONDS );
+
 			return null;
 		}
 
@@ -687,6 +760,23 @@ class Simbe_Care_Issues {
 		set_transient( $key, $flat, HOUR_IN_SECONDS );
 
 		return $flat;
+	}
+
+	/**
+	 * Converts an absolute path to a site-relative label for display.
+	 *
+	 * @param string $file Absolute file path.
+	 * @return string
+	 */
+	private static function display_path( $file ) {
+		$file = wp_normalize_path( $file );
+		$base = trailingslashit( wp_normalize_path( ABSPATH ) );
+
+		if ( 0 === strpos( $file, $base ) ) {
+			return substr( $file, strlen( $base ) );
+		}
+
+		return wp_basename( $file );
 	}
 
 	/**

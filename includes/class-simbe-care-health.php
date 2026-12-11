@@ -76,7 +76,7 @@ class Simbe_Care_Health {
 		$critical = isset( $scan['summary']['critical'] ) ? (int) $scan['summary']['critical'] : 0;
 		$warning  = isset( $scan['summary']['warning'] ) ? (int) $scan['summary']['warning'] : 0;
 		$total    = isset( $scan['summary']['total'] ) ? (int) $scan['summary']['total'] : 0;
-		$scanned  = gmdate( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $scan['time'] );
+		$scanned  = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $scan['time'] );
 
 		if ( $critical > 0 ) {
 			return self::result(
@@ -147,7 +147,7 @@ class Simbe_Care_Health {
 	 * @return array
 	 */
 	public static function test_php_version() {
-		if ( version_compare( PHP_VERSION, '8.1', '>=' ) ) {
+		if ( version_compare( PHP_VERSION, '8.3', '>=' ) ) {
 			return self::result(
 				'good',
 				'blue',
@@ -167,7 +167,7 @@ class Simbe_Care_Health {
 			__( 'PHP version is outdated', 'simbe-ai-website-care' ),
 			sprintf(
 				/* translators: %s: PHP version. */
-				__( 'This site runs PHP %s, which is older than the recommended 8.1.', 'simbe-ai-website-care' ),
+				__( 'This site runs PHP %s, which is older than the recommended 8.3.', 'simbe-ai-website-care' ),
 				PHP_VERSION
 			),
 			'<a href="https://wordpress.org/about/requirements/">' . esc_html__( 'WordPress PHP requirements', 'simbe-ai-website-care' ) . '</a>'
@@ -230,7 +230,7 @@ class Simbe_Care_Health {
 	 * @return array
 	 */
 	public static function test_config_permissions() {
-		if ( wp_is_writable( ABSPATH . 'wp-config.php' ) ) {
+		if ( Simbe_Care_Issues::config_file_is_writable() ) {
 			return self::result(
 				'recommended',
 				'orange',
